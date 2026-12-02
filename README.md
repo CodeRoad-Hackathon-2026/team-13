@@ -171,6 +171,76 @@ Every request is intercepted in the browser by MSW against a seeded fixture data
 app is interactive with zero setup — including creating an agent skill and stepping through an
 approval.
 
+## Per-project quick reference
+
+Setup details live in each folder's README; this is the short version for a new team member.
+
+### Incident-tracker-ui
+- **Prerequisites:** Node 20, npm. No backend needed in dev (MSW serves seeded data).
+- **Launch:** `cd Incident-tracker-ui && cp .env.example .env.local && npm install && npm run dev`
+  → http://localhost:5173. Set `VITE_USE_API=true` in `.env.local` to use the real orchestrator
+  through the dev proxy (`VITE_API_TARGET`, default `http://localhost:8001`).
+- **Confirm it runs:** `npm run typecheck && npm run lint && npm run test`; in the browser the alert
+  strip shows P1s and pending approvals and the Now tab is selected. `npm run test:e2e` runs
+  Playwright (`npx playwright install` first).
+
+### CR-INC-Backend (orchestrator)
+- **Prerequisites:** Docker Compose; provider keys (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and
+  `VOYAGE_API_KEY`) in `rag-core/.env`; Python 3.12 only for working on it outside Docker.
+- **Launch:** the whole stack, from `CR-INC-Backend`: `cp .env.example .env`,
+  `docker compose up -d --build`, then `docker compose run --rm orchestrator python -m app.corpus`.
+  Ports: dashboard 8900, orchestrator 8901, RAG 8902, Postgres 8903.
+- **Confirm it runs:** open http://localhost:8900 and check that incidents appear and agents show run
+  counts; `docker compose run --rm orchestrator python -m app.demo` pushes three incidents through the
+  pipeline. Unit tests: `.venv/bin/python -m pytest`.
+
+### rag-core
+- **Prerequisites:** Docker Compose and `make`, Node 22 for `make ui`, provider keys as above. For an
+  offline wiring check set `EMBEDDING_PROVIDER=hash`, `RERANK_PROVIDER=none`,
+  `GROUNDEDNESS_CHECK=false` (hash embeddings have no semantics).
+- **Launch (standalone):** `cd rag-core && cp .env.example .env && make secrets-key` (paste into
+  `.env`), then `make up ui seed` → http://localhost:8000.
+- **Confirm it runs:** `make health`, `make ask Q="checkout is timing out after the deploy"` (cited
+  answer; out-of-corpus questions return `abstained: true`), `make test`, `make eval-quick`.
+
+Every folder has a `.env.example` to copy; none contains real credentials, and `.env` files are
+git-ignored.
+
+## Open issues and TODOs
+
+- **rag-core** (upstream `Undes-core/rag-core`): #1 test coverage and examples, #2 Slack notification
+  agent, #3 security-review agent for code proposals. Plans are in `rag-core/docs/roadmap/`; the
+  intended order is tests/CI, then notifier, then reviewer.
+- **Incident-tracker-ui:** no open issues. `Assign to me` / `Escalate` / `Mark resolved` are disabled
+  until the backend supports incident updates; the drawer link omits `tab=now`; the cross-tab toast
+  lower-cases the stage label (`DEMO-VIDEO.md`).
+- **CR-INC-Backend:** only `API` and `WEBHOOK` actions have an executor (no `LAMBDA`/`SQL`), so most
+  approvals cannot reach a green `SUCCESS`; delivery needs repos in `CHANGE_DELIVERY_ALLOWED_REPOS`
+  and push is off by default.
+- **Cross-cutting:** add authentication in front of `/api`, restrict CORS and add TLS before any real
+  deployment, add PagerDuty/ServiceNow/Datadog connectors, per-tenant isolation via Postgres RLS, and
+  re-derive `MIN_CONTEXT_SCORE` whenever the embedding model or corpus changes.
+
+## Known limits
+
+- **No authentication on `/api`.** The demo dashboard is open and Approve/Reject start real
+  executions. The shared key (`rag_sk_change_me`) is a placeholder; rotate it for anything real.
+- **The RAG corpus starts empty.** Until `app.corpus` or `app.demo` runs, agents abstain on everything
+  and the dashboard looks blank. This is intended behaviour, not a fault.
+- **Most actions cannot execute end to end:** only `API` and `WEBHOOK` have executors, hosts and repos
+  are allowlisted, and the `Act autonomously` policy is off unless `AGENT_AUTONOMY_ENABLED` is set.
+  The green `SUCCESS` rows in the donut are fixtures.
+- **rag-core evaluation is small:** 12 golden questions over 9 documents, so recall of 1.0 does not show
+  it scales. The Learning Agent eval set currently fails on purpose rather than being tuned green.
+- **rag-core's own UI** keeps its API key in browser localStorage, has CORS wide open, and is local
+  compose only (no TLS, replicas or backups). It is not reachable through the public domain.
+- **No per-tenant isolation:** collections and metadata filters are the only boundary.
+- **Model latency varies sharply** by model and prompt (`gpt-4.1` measured ~30 s to first token on one
+  prompt vs ~1 s for `gpt-4o`); measure before switching models. SSE answer deltas are unverified until
+  the final message.
+- **The alert strip can lag up to 30 s** behind a rejection (its own polling cadence, by design).
+- **Dashboard dev mode is mock data only:** nothing is persisted and approvals execute nothing.
+
 ## Where the interesting decisions are
 
 If you only read a few things:
